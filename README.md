@@ -26,29 +26,27 @@
 
 > **참고:** 공개 릴리스에는 오픈 소스 빌드 스크립트(`demo/generate.py`)가 합성한 기본 데모 음원팩(**Studio Coupe 01**, 6개 음원)이 첨부되어 있습니다.
 
-### 1. 음원팩 및 화면 데이터팩 배치
-[릴리스 페이지](https://github.com/dlatnqls0815-spec/K8-N-Active-Sound-Studio/releases/tag/v0.12.0-k8)에서 아래 두 파일을 내려받아 `/storage/upgrade/active-sound/packs/` (또는 USB `/storage/usb0/ActiveSound/packs/`)에 복사합니다.
-- `studio-assets-b4c9dcd6c797c4e8.zip`
-- `studio-demo-a16d8c07ff8299dc.aspack`
+### 방법 A. USB 꽂아서 한 번에 자동 설치 (가장 쉬움 · 추천)
+1. [릴리스 페이지](https://github.com/dlatnqls0815-spec/K8-N-Active-Sound-Studio/releases/tag/v0.12.0-k8)에서 **`K8-N-Active-Sound-Studio-0.12.0-k8-USB-install.zip`**을 내려받습니다.
+2. 압축을 **USB 최상위(루트)**에 그대로 풉니다 (`NEMESIS.data` + `packages/...` + **`ActiveSound/packs/` 데모 음원팩까지 자동 생성**).
+3. 주차 상태에서 차량 USB에 꽂고 설치 팝업에서 **예**를 누릅니다. USB를 꽂아둔 상태에서 앱을 열면 데모 음원팩도 바로 인식됩니다.
+   - *(구버전 위에 덮어쓸 때는 USB 최상위 `NEMESIS.data`의 `type=install`을 `type=update`로 바꾼 뒤 꽂으세요.)*
 
-ADB 예시:
+### 방법 B. 내장 저장소 배치 + ADB / NEMESIS Manager 직접 설치
+1. 음원팩(`studio-assets-b4c9dcd6c797c4e8.zip`, `studio-demo-a16d8c07ff8299dc.aspack`)을 차량 내장 저장소(`/storage/upgrade/active-sound/packs/`)에 복사합니다:
 ```sh
 adb shell "mkdir -p /storage/upgrade/active-sound/packs && chmod 755 /storage/upgrade/active-sound /storage/upgrade/active-sound/packs"
 adb push studio-assets-b4c9dcd6c797c4e8.zip /storage/upgrade/active-sound/packs/
 adb push studio-demo-a16d8c07ff8299dc.aspack /storage/upgrade/active-sound/packs/
 adb shell "chmod 644 /storage/upgrade/active-sound/packs/studio-assets-b4c9dcd6c797c4e8.zip /storage/upgrade/active-sound/packs/studio-demo-a16d8c07ff8299dc.aspack"
 ```
-
-### 2. NEMESIS 패키지 설치
-K8 Gen5W는 일반 `adb install` 시 순정 서명 검사를 통과하지 못하므로 **NEMESIS 패키지**(`K8-N-Active-Sound-Studio-0.12.0-k8-Nemesis.zip`)로 설치합니다.
-- **USB + NEMESIS Manager:** ZIP을 USB에 복사해 주차 상태에서 설치
-- **ADB (`nemesis install`):**
-  ```sh
-  adb push K8-N-Active-Sound-Studio-0.12.0-k8-Nemesis.zip /data/local/tmp/
-  adb shell nemesis install --update /data/local/tmp/K8-N-Active-Sound-Studio-0.12.0-k8-Nemesis.zip
-  adb shell rm -f /data/local/tmp/K8-N-Active-Sound-Studio-0.12.0-k8-Nemesis.zip
-  ```
-  *(최초 설치 시 `--update` 제외)*
+2. **`K8-N-Active-Sound-Studio-0.12.0-k8-Nemesis.zip`**은 **압축을 풀지 말고 `.zip` 그대로** NEMESIS Manager 또는 ADB로 설치합니다 *(압축을 USB 최상위에 풀면 `Invalid package descriptor` 오류가 납니다)*:
+```sh
+adb push K8-N-Active-Sound-Studio-0.12.0-k8-Nemesis.zip /data/local/tmp/
+adb shell nemesis install --update /data/local/tmp/K8-N-Active-Sound-Studio-0.12.0-k8-Nemesis.zip
+adb shell rm -f /data/local/tmp/K8-N-Active-Sound-Studio-0.12.0-k8-Nemesis.zip
+```
+*(최초 설치 시 `--update` 제외)*
 
 ### 3. N Performance Dash 연동 시
 - **N Active Sound Studio를 먼저 설치**한 뒤 [K8 N Performance Dash (`v1.2.0-k8`)](https://github.com/dlatnqls0815-spec/K8-N-Performance-Dash/releases/tag/v1.2.0-k8)를 설치하면 대시보드 하단 스위치로 바로 제어할 수 있습니다.
