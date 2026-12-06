@@ -69,7 +69,11 @@ def run(*arguments):
 
 def compile_native(toolchain, cc, work):
     compiler = cc or executable(toolchain / 'bin', 'clang')
-    linker = executable(toolchain / 'bin', 'lld')
+    lld_bin = toolchain / 'bin' / ('lld' + ('.exe' if os.name == 'nt' else ''))
+    if lld_bin.is_file():
+        linker_cmd = [lld_bin, '-flavor', 'gnu']
+    else:
+        linker_cmd = [executable(toolchain / 'bin', 'ld.lld')]
     sysroot = toolchain / 'sysroot'
     lib = sysroot / 'usr/lib/arm-linux-androideabi' / API
     builtins = sorted(toolchain.glob('lib*/clang/*/lib/linux/libclang_rt.builtins-arm-android.a'))
@@ -89,11 +93,11 @@ def compile_native(toolchain, cc, work):
         run(compiler, '--target=' + TRIPLE, '--sysroot=' + str(sysroot), '-std=c11',
             *flags, '-Wall', '-Wextra', '-Werror', '-c', APP / 'native' / (unit + '.c'), '-o', obj)
         if dsp:
-            run(linker, '-flavor', 'gnu', '-shared', '-z', 'defs', '-z', 'relro', '-z', 'now',
+            run(*linker_cmd, '-shared', '-z', 'defs', '-z', 'relro', '-z', 'now',
                 '--hash-style=sysv', '-soname', 'libasd_dsp.so', obj, builtins[0],
                 '--exclude-libs=ALL', '-L' + str(lib), '-lm', '-lc', '-o', target)
         else:
-            run(linker, '-flavor', 'gnu', '-pie', '--dynamic-linker', '/system/bin/linker',
+            run(*linker_cmd, '-pie', '--dynamic-linker', '/system/bin/linker',
                 lib / 'crtbegin_dynamic.o', obj, builtins[0], '-L' + str(lib), '-lc',
                 lib / 'crtend_android.o', '-o', target)
         generated[entry] = target.read_bytes()
@@ -135,7 +139,7 @@ def build(args, output, work):
     source_list = work / 'sources.txt'
     source_list.write_text(''.join('"' + p.as_posix().replace('"', '\\"') + '"\n'
                                    for p in sources), encoding='utf-8')
-    run(javac, '-encoding', 'UTF-8', '-g:none', '-source', '8', '-target', '8',
+    run(javac, '-J-Dfile.encoding=UTF-8', '-encoding', 'UTF-8', '-g:none', '-source', '8', '-target', '8',
         '-bootclasspath', platform, '-d', classes, '@' + str(source_list))
     # One archive input avoids long command lines when dexing nested classes.
     compiled = work / 'compiled.jar'

@@ -17,6 +17,8 @@ import java.util.Map;
 public final class OemFeatureReadPlan {
     private static final String FRAMEWORK2_SHA256 =
         "2a0d079b9a8c5b4477b0c1bc7c3c25b9f3eabe5d45ab101ee34f24163c799350";
+    private static final String K8_FRAMEWORK2_SHA256 =
+        "a84e2a775b701132b04a1861730a1bb3cfc2e27fc93e20bcc6308a9ddc5d6a6e";
     private static final String[] KEYS = {
         "com.hkmc.software.telematics.can_type.1A.1G_1C",
         "com.hkmc.software.telematics.can_type.1B.1G_2C",
@@ -56,7 +58,7 @@ public final class OemFeatureReadPlan {
 
         Map<String, Object> framework = hashFile(new File("/system/framework/framework2.odex"), 2 * 1024 * 1024);
         out.put("framework2", framework);
-        if (!FRAMEWORK2_SHA256.equals(framework.get("sha256"))) {
+        if (!FRAMEWORK2_SHA256.equals(framework.get("sha256")) && !K8_FRAMEWORK2_SHA256.equals(framework.get("sha256"))) {
             out.put("status", "skipped_OEM_reflection_framework2_unverified");
             return out;
         }

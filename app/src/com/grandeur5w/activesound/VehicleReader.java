@@ -28,8 +28,10 @@ final class VehicleReader {
     }
 
     String gearLabel(long now) {
-        String gear = motion(now).gear;
+        LiveModel.Snapshot snap = motion(now);
+        String gear = snap.gear;
         if (gear == null) return "확인 중";
+        if ("D".equals(gear) && snap.soundGear >= 1) return "D" + snap.soundGear;
         return "D".equals(gear) ? "D · 단수 미확인" : gear;
     }
 

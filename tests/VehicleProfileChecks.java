@@ -162,8 +162,89 @@ final class VehicleProfileChecks {
         source.close();
     }
 
+    private static Map<String, String> k8Unit() {
+        Map<String, String> facts = new HashMap<>();
+        facts.put("ro.build.fingerprint", "kia/wp_daudioplus_kia_kr/wp_daudioplus_kia_kr:4.4.2/KVT49L/eng.vmadmin.20260902.181250:user/dev-keys");
+        facts.put("ro.product.name", "wp_daudioplus_gl3hev_kr");
+        facts.put("ro.build.version.incremental", "eng.vmadmin.20260902.181250");
+        facts.put("ro.build.version.release", "4.4.2");
+        facts.put("ro.hardware", "tcc803x");
+        facts.put("ro.build.product", "GL3HEV.KOR.0000.V039.001.260902");
+        facts.put("sys.product.partnumber", "96560N0000");
+        return facts;
+    }
+
+    private static byte[] buildK8CanFdFrame(int[][] records) {
+        byte[] raw = new byte[264];
+        raw[0] = (byte) 0xff; raw[1] = 0x0b; raw[2] = (byte) 0x8e; raw[3] = 0x01;
+        raw[4] = (byte) 0x8b; raw[5] = (byte) 0xc7; raw[6] = 0x01; raw[7] = 0x00;
+        raw[8] = (byte) 0xc7;
+        raw[9] = (byte) (records.length & 255);
+        raw[10] = (byte) ((records.length >>> 8) & 255);
+        int at = 11;
+        for (int[] rec : records) {
+            raw[at++] = (byte) ((rec[0] >>> 8) & 255);
+            raw[at++] = (byte) (rec[0] & 255);
+            raw[at++] = 8;
+            for (int i = 0; i < 8; i++) raw[at++] = (byte) (rec[i + 1] & 255);
+        }
+        raw[263] = (byte) HscanFrameDecoder.xor8(raw, 0, 263);
+        return raw;
+    }
+
+    private static void k8Gl3HevProfile() {
+        Map<String, String> facts = k8Unit();
+        VehiclePlatforms.Platform k8 = VehiclePlatforms.resolve(facts, 19);
+        check(k8 != null && k8.powertrain == VehiclePlatforms.Powertrain.HEV, "K8 GL3HEV identity");
+        check("gl3hev-kor-v039-260902".equals(k8.id), "K8 profile id");
+        check(k8.actualForwardGears == 6 && k8.modeledForwardGears == 6, "K8 6-speed forward gears");
+        check("mixed".equals(k8.input.rpmSource) && "modeled".equals(k8.input.gearSource), "K8 mixed virtual RPM & modeled 6-speed gear");
+        check(k8.audioAdapter == VehicleAudioOutput.OEM_MIX_V039 && k8.audioAdapter.pcmStream == 9, "K8 audio output");
+        check(k8.performanceAdapter == VehiclePerformance.STANDARD, "K8 standard performance adapter");
+        check(VehiclePlatforms.family(facts, 19, "armeabi-v7a"), "K8 belongs to Gen5W tcc803x family");
+
+        for (String key : facts.keySet()) {
+            Map<String, String> bad = new HashMap<>(facts);
+            bad.put(key, facts.get(key) + "-wrong");
+            check(VehiclePlatforms.resolve(bad, 19) == null, "Wrong K8 identity rejected: " + key);
+        }
+
+        // Feed K8 Gen3 CAN-FD frame during EV driving (real RPM = 0, speed = 64 km/h, pedal = 40%, D gear, brake = 12.5 bar)
+        VehicleReader reader = new VehicleReader(null, null, k8);
+        final K8Gl3HevInput input = (K8Gl3HevInput) k8.input.create(reader, k8);
+        HscanFrameDecoder decoder = HscanFrameDecoder.forCanFdBatches(new HscanFrameDecoder.BatchSink() {
+            public void onBatch(int sender, int receiver, int type, int function, boolean fd,
+                                boolean complete, int count, byte[] bytes, int offset, long at) {
+                input.onCanFdBatch(sender, receiver, type, function, fd, complete, count, bytes, offset, at);
+            }
+        });
+        // Speed 64.0 km/h -> raw10 = 128 = 0x80
+        int[] clu01 = {K8Gl3HevInput.FN_CLU_01_1, 0, 0, 0, 0, 0, 0, 0x80, 0x00};
+        // Real RPM = 0 (EV mode!), pedal = ~40% (raw10 = 409 = 0x199 -> p[6]=0, p[5]=0xCC, p[4]=0x80)
+        int[] ems07 = {K8Gl3HevInput.FN_EMS_07_2, 0, 0, 0, 0, 0x80, 0xCC, 0x00, 0};
+        // Gear D (5) -> p[5]=0x50
+        int[] htcu04 = {K8Gl3HevInput.FN_HTCU_04_1, 0, 0, 0, 0, 0, 0x50, 0, 0};
+        // Brake 12.5 bar -> raw10 = 125 = 0x7D
+        int[] esc01 = {K8Gl3HevInput.FN_ESC_01_3, 0x7D, 0x00, 0x10, 0, 0, 0, 0, 0};
+
+        byte[] frame = buildK8CanFdFrame(new int[][]{clu01, ems07, htcu04, esc01});
+        long ts = 10_000_000_000L;
+        check(decoder.feed(frame, 0, frame.length, ts), "K8 CAN-FD frame decoded");
+        check(reader.signals.audioReady(clock(ts)), "Audio stays READY during K8 EV driving (virtual 6-speed RPM)");
+        SignalState.Snapshot snap = reader.signals.snapshot(ts);
+        check(snap.rpm >= 1500.0 && snap.rpm <= 6500.0, "K8 EV virtual RPM active: " + snap.rpm);
+        check(snap.pedal >= 39.0 && snap.pedal <= 41.0, "K8 10-bit pedal ~40%: " + snap.pedal);
+        LiveModel.Snapshot motion = reader.motion(ts);
+        check(motion.speedKph != null && Math.abs(motion.speedKph - 64.0) < 0.01, "K8 speed 64.0 km/h");
+        check(motion.soundGear >= 1 && motion.soundGear <= 6, "K8 6-speed soundGear: " + motion.soundGear);
+        check(motion.brakeBar != null && Math.abs(motion.brakeBar - 12.5) < 0.05, "K8 brake 12.5 bar");
+        check(reader.gearLabel(ts).startsWith("D") && reader.gearLabel(ts).length() == 2, "K8 gear label D1..D6: " + reader.gearLabel(ts));
+        reader.close();
+    }
+
     static void run() throws Exception {
         referenceProfile();
+        k8Gl3HevProfile();
         measuredGearBounds(6);
         measuredGearBounds(8);
         for (VehiclePlatforms.Powertrain type : VehiclePlatforms.Powertrain.values()) contributions(type);
