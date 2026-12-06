@@ -242,9 +242,80 @@ final class VehicleProfileChecks {
         reader.close();
     }
 
+    private static Map<String, String> k8IceUnit() {
+        Map<String, String> facts = new HashMap<>();
+        facts.put("ro.build.fingerprint", "kia/wp_daudioplus_kia_kr/wp_daudioplus_kia_kr:4.4.2/KVT49L/eng.vmadmin.20260902.181250:user/dev-keys");
+        facts.put("ro.product.name", "wp_daudioplus_gl3_kr");
+        facts.put("ro.build.version.incremental", "eng.vmadmin.20260902.181250");
+        facts.put("ro.build.version.release", "4.4.2");
+        facts.put("ro.hardware", "tcc803x");
+        facts.put("ro.build.product", "GL3.KOR.0000.V039.001.260902");
+        facts.put("sys.product.partnumber", "96560N0100");
+        return facts;
+    }
+
+    private static void k8Gl3IceProfile() {
+        Map<String, String> facts = k8IceUnit();
+        VehiclePlatforms.Platform ice = VehiclePlatforms.resolve(facts, 19);
+        check(ice != null && ice.powertrain == VehiclePlatforms.Powertrain.ICE, "K8 GL3 ICE identity");
+        check("gl3-ice-kor-gen5w".equals(ice.id), "K8 ICE profile id");
+        check(ice.actualForwardGears == 8 && ice.modeledForwardGears == 8, "K8 ICE 8-speed forward gears");
+        check("measured".equals(ice.input.rpmSource) && "modeled".equals(ice.input.gearSource),
+                "K8 ICE measured RPM + 8-speed gear estimator");
+        check(ice.audioAdapter == VehicleAudioOutput.OEM_MIX_V039 && ice.audioAdapter.pcmStream == 9, "K8 ICE audio output");
+        check(ice.performanceAdapter == VehiclePerformance.STANDARD, "K8 ICE standard performance adapter");
+        check(VehiclePlatforms.family(facts, 19, "armeabi-v7a"), "K8 ICE belongs to Gen5W tcc803x family");
+
+        // Ensure no ambiguity with HEV or non-K8 cars
+        Map<String, String> nonK8 = new HashMap<>(facts);
+        nonK8.put("ro.product.name", "wp_daudioplus_dl3_kr");
+        check(VehiclePlatforms.resolve(nonK8, 19) == null, "Non-K8 Kia rejected");
+
+        VehicleReader reader = new VehicleReader(null, null, ice);
+        final K8Gl3IceInput input = (K8Gl3IceInput) ice.input.create(reader, ice);
+        HscanFrameDecoder decoder = HscanFrameDecoder.forCanFdBatches(new HscanFrameDecoder.BatchSink() {
+            public void onBatch(int sender, int receiver, int type, int function, boolean fd,
+                                boolean complete, int count, byte[] bytes, int offset, long at) {
+                input.onCanFdBatch(sender, receiver, type, function, fd, complete, count, bytes, offset, at);
+            }
+        });
+
+        // Highway cruise: 110.0 km/h @ 2,020 rpm (8th gear), pedal ~35%, D, brake 150.0 bar
+        int[] clu = {K8Gl3IceInput.FN_CLU_01_1, 0, 0, 0, 0, 0, 0, 0xDC, 0x00};
+        int[] ems01 = {K8Gl3IceInput.FN_EMS_01_3, 0, 0, 0, 0, 0, 0, 0x90, 0x1F}; // 8080 * 0.25 = 2020 rpm
+        int[] ems02 = {K8Gl3IceInput.FN_EMS_02_2, 0, 0, 0, 0x66, 0x01, 0, 0, 0};  // 358 * 0.09784 = 35.0%
+        int[] tcu01 = {K8Gl3IceInput.FN_TCU_01_1, 0, 0, 0, 0, 0x05, 0, 0, 0};    // D
+        int[] esc01 = {K8Gl3IceInput.FN_ESC_01_3, 0xDC, 0x05, 0, 0, 0, 0, 0, 0}; // 1500 * 0.1 = 150.0 bar
+
+        byte[] f1 = buildK8CanFdFrame(new int[][]{clu, ems01, ems02, tcu01, esc01});
+        long ts1 = 20_000_000_000L;
+        check(decoder.feed(f1, 0, f1.length, ts1), "K8 ICE CAN-FD frame 1 decoded");
+        check(reader.signals.audioReady(clock(ts1)), "K8 ICE audio READY on real RPM + pedal");
+        SignalState.Snapshot sig1 = reader.signals.snapshot(ts1);
+        check(Math.abs(sig1.rpm - 2020.0) < 0.01, "K8 ICE feeds exact real RPM 2020.0: " + sig1.rpm);
+        check(sig1.pedal >= 34.5 && sig1.pedal <= 35.5, "K8 ICE 10-bit pedal ~35%: " + sig1.pedal);
+        LiveModel.Snapshot mot1 = reader.motion(ts1);
+        check(mot1.speedKph != null && Math.abs(mot1.speedKph - 110.0) < 0.01, "K8 ICE speed 110.0 km/h");
+        check(mot1.soundGear == 8, "K8 ICE infers 8th gear: " + mot1.soundGear);
+        check("D8".equals(reader.gearLabel(ts1)), "K8 ICE gear label D8: " + reader.gearLabel(ts1));
+        check(mot1.brakeBar != null && Math.abs(mot1.brakeBar - 150.0) < 0.05, "K8 ICE 12-bit brake 150.0 bar");
+
+        // Downshift: 70.0 km/h @ 3,650 rpm (3rd gear: wheelRpm=547.7, 547.7*1.864*3.578 = 3653 rpm!)
+        int[] clu2 = {K8Gl3IceInput.FN_CLU_01_1, 0, 0, 0, 0, 0, 0, 0x8C, 0x00}; // 140 * 0.5 = 70 km/h
+        int[] ems01_2 = {K8Gl3IceInput.FN_EMS_01_3, 0, 0, 0, 0, 0, 0, 0x08, 0x39}; // 14600 * 0.25 = 3650 rpm
+        byte[] f2 = buildK8CanFdFrame(new int[][]{clu2, ems01_2, ems02, tcu01});
+        long ts2 = ts1 + 500_000_000L;
+        check(decoder.feed(f2, 0, f2.length, ts2), "K8 ICE CAN-FD frame 2 decoded");
+        SignalState.Snapshot sig2 = reader.signals.snapshot(ts2);
+        check(Math.abs(sig2.rpm - 3650.0) < 0.01, "K8 ICE downshift real RPM 3650.0: " + sig2.rpm);
+        check("D3".equals(reader.gearLabel(ts2)), "K8 ICE downshift gear label D3: " + reader.gearLabel(ts2));
+        reader.close();
+    }
+
     static void run() throws Exception {
         referenceProfile();
         k8Gl3HevProfile();
+        k8Gl3IceProfile();
         measuredGearBounds(6);
         measuredGearBounds(8);
         for (VehiclePlatforms.Powertrain type : VehiclePlatforms.Powertrain.values()) contributions(type);

@@ -49,8 +49,9 @@ final class Profile {
 
     JSONObject verifyFramework() {
         JSONObject result = new JSONObject(), observed = new JSONObject(), diagnostics = new JSONObject();
-        FrameworkStateVerifier.Result verified = FrameworkStateVerifier.verify(matches,
-                platform == null ? null : platform.framework);
+        FrameworkStateVerifier.Result verified = (platform != null && platform.requiredFrameworkPaths != null)
+                ? FrameworkStateVerifier.verifyPresence(matches, platform.requiredFrameworkPaths)
+                : FrameworkStateVerifier.verify(matches, platform == null ? null : platform.framework);
         try {
             for (Map.Entry<String, String> item : verified.observedSha256.entrySet()) {
                 observed.put(item.getKey(), item.getValue());

@@ -115,8 +115,8 @@ final class K8Gl3HevInput extends VehicleInputSource {
                             updatedDrive = true;
                         }
                     } else if (fn == FN_ESC_01_3) {
-                        int rawBrake = ((bytes[p + 1] & 0x03) << 8) | (bytes[p] & 255);
-                        if (rawBrake != 0x3ff) {
+                        int rawBrake = ((bytes[p + 1] & 0x0f) << 8) | (bytes[p] & 255);
+                        if (rawBrake != 0xfff) {
                             motion.brakeBar(rawBrake * 0.1d, at);
                         }
                     } else if (fn == FN_HTCU_04_1) {

@@ -13,6 +13,10 @@ import java.util.Set;
 final class VehiclePlatforms {
     enum Powertrain { ICE, EV, HEV }
 
+    interface Matcher {
+        boolean matches(Map<String, String> facts, int observedSdk);
+    }
+
     private static final List<String> IDENTITY_KEYS = Arrays.asList(
             "ro.build.fingerprint", "ro.product.name", "ro.build.version.incremental",
             "ro.build.version.release", "ro.hardware", "ro.build.product", "sys.product.partnumber");
@@ -24,6 +28,8 @@ final class VehiclePlatforms {
         final int sdk;
         final Map<String, String> properties;
         final FrameworkStateVerifier.Manifest framework;
+        final String[] requiredFrameworkPaths;
+        final Matcher customMatcher;
         final VehicleInputSource.Factory input;
         final int actualForwardGears;
         final int modeledForwardGears;
@@ -35,6 +41,14 @@ final class VehiclePlatforms {
                  FrameworkStateVerifier.Manifest framework, VehicleInputSource.Factory input,
                  int actualForwardGears, int modeledForwardGears, VehicleAudioOutput audioAdapter,
                  VehiclePerformance performanceAdapter, Set<String> rootVersions) {
+            this(id, label, powertrain, sdk, properties, framework, null, null, input,
+                    actualForwardGears, modeledForwardGears, audioAdapter, performanceAdapter, rootVersions);
+        }
+
+        Platform(String id, String label, Powertrain powertrain, int sdk, Map<String, String> properties,
+                 FrameworkStateVerifier.Manifest framework, String[] requiredFrameworkPaths, Matcher customMatcher,
+                 VehicleInputSource.Factory input, int actualForwardGears, int modeledForwardGears,
+                 VehicleAudioOutput audioAdapter, VehiclePerformance performanceAdapter, Set<String> rootVersions) {
             if (blank(id) || blank(label) || sdk <= 0 || powertrain == null || framework == null
                     || input == null || input.powertrain != powertrain
                     || actualForwardGears < 0 || actualForwardGears > 8
@@ -63,6 +77,8 @@ final class VehiclePlatforms {
             this.sdk = sdk;
             this.properties = Collections.unmodifiableMap(new LinkedHashMap<String, String>(properties));
             this.framework = framework;
+            this.requiredFrameworkPaths = requiredFrameworkPaths == null ? null : requiredFrameworkPaths.clone();
+            this.customMatcher = customMatcher;
             this.input = input;
             this.actualForwardGears = actualForwardGears;
             this.modeledForwardGears = modeledForwardGears;
@@ -72,6 +88,7 @@ final class VehiclePlatforms {
         }
 
         boolean matches(Map<String, String> facts, int observedSdk) {
+            if (customMatcher != null) return customMatcher.matches(facts, observedSdk);
             if (sdk != observedSdk || facts == null) return false;
             for (Map.Entry<String, String> expected : properties.entrySet()) {
                 if (!expected.getValue().equals(facts.get(expected.getKey()))) return false;
@@ -82,7 +99,8 @@ final class VehiclePlatforms {
 
     static final Platform IGPE = GrandeurIgpeV039.create();
     static final Platform K8_GL3HEV = K8Gl3HevV039.create();
-    static final List<Platform> APPROVED = Collections.unmodifiableList(Arrays.asList(IGPE, K8_GL3HEV));
+    static final Platform K8_GL3_ICE = K8Gl3IceV039.create();
+    static final List<Platform> APPROVED = Collections.unmodifiableList(Arrays.asList(IGPE, K8_GL3HEV, K8_GL3_ICE));
 
     static Platform resolve(Map<String, String> facts, int sdk) {
         return resolve(APPROVED, facts, sdk);

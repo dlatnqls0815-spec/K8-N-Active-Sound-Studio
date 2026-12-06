@@ -14,7 +14,7 @@ import java.util.Set;
 
 /** Exact whole-state disk guard. No Android API, service lookup, execution or writes. */
 public final class FrameworkStateVerifier {
-    public static final String ORIGINAL="original", CANDIDATE="mode-system-0.1", UNVERIFIED="unverified";
+    public static final String ORIGINAL="original", CANDIDATE="mode-system-0.1", PRESENCE_VERIFIED="presence_verified", UNVERIFIED="unverified";
     private static final String DIRECTORY="/system/framework";
     private static final String JAR=DIRECTORY+"/automotive-service.jar", ODEX=DIRECTORY+"/automotive-service.odex";
     private FrameworkStateVerifier() {}
@@ -64,6 +64,44 @@ public final class FrameworkStateVerifier {
         InputStream open(File file)throws IOException{return new FileInputStream(file);}
     }
     public static Result verify(boolean buildMatches,Manifest approved){return verify(buildMatches,approved,new Disk());}
+
+    /** Canonical presence & readability guard for K8 GL3 ICE builds whose exact .odex hashes vary by build. */
+    public static Result verifyPresence(boolean buildMatches,String[] requiredPaths){return verifyPresence(buildMatches,requiredPaths,new Disk());}
+
+    static Result verifyPresence(boolean buildMatches,String[] requiredPaths,Disk disk){
+        Map<String,String> hashes=new LinkedHashMap<String,String>(),diagnostics=new LinkedHashMap<String,String>();
+        if(!buildMatches){diagnostics.put("profile","build_profile_mismatch");return new Result(false,UNVERIFIED,hashes,diagnostics);}
+        if(requiredPaths==null||requiredPaths.length==0||disk==null){diagnostics.put("manifest","missing_paths");return new Result(false,UNVERIFIED,hashes,diagnostics);}
+        try{
+            directoryNames(disk);
+            boolean allOk=true;
+            for(String path:requiredPaths){
+                if(path==null||!path.startsWith("/system/")||path.contains("/../")){allOk=false;diagnostics.put(String.valueOf(path),"invalid_path");continue;}
+                String hash=readAnySize(disk,path);
+                if(hash==null){allOk=false;diagnostics.put(path,"unreadable_or_missing");}
+                else hashes.put(path,hash);
+            }
+            if(allOk)return new Result(true,PRESENCE_VERIFIED,hashes,diagnostics);
+            diagnostics.put("state","required_framework_files_missing");
+        }catch(Exception failure){diagnostics.put("read_error",failure.getClass().getSimpleName());}
+        return new Result(false,UNVERIFIED,hashes,diagnostics);
+    }
+
+    private static String readAnySize(Disk disk,String path)throws Exception {
+        File file=disk.file(path);
+        if(!file.isFile()||!canonical(file)||!disk.readable(file))return null;
+        long expected=file.length();
+        if(expected<=0||expected>32L*1024*1024)return null;
+        MessageDigest digest=MessageDigest.getInstance("SHA-256");InputStream in=disk.open(file);long count=0;
+        try{
+            byte[] buffer=new byte[32768];int size;
+            while((size=in.read(buffer))!=-1){count+=size;if(count>expected)throw new IOException("File changed during read");digest.update(buffer,0,size);}
+        }finally{in.close();}
+        if(count!=expected||file.length()!=expected||!canonical(file))throw new IOException("File changed during read");
+        byte[] raw=digest.digest();StringBuilder out=new StringBuilder(64);
+        for(byte b:raw)out.append(Character.forDigit((b>>4)&15,16)).append(Character.forDigit(b&15,16));
+        return out.toString();
+    }
 
     static Result verify(boolean buildMatches,Manifest approved,Disk disk){
         Map<String,String> hashes=new LinkedHashMap<String,String>(),diagnostics=new LinkedHashMap<String,String>();
